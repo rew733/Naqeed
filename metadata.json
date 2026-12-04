@@ -1,0 +1,6 @@
+{
+  "name": "غرفة الصدى الفلسفي — المختبر اللغوي والشعري",
+  "description": "تطبيق أندرويد أصلي (Kotlin + Jetpack Compose) لمختبر لغوي وشعري يدير حوارات جدلية حية لتشريح وتطوير القصائد بمساعدة وكلاء نقديين ونظام تغذية معرفية ثلاثي المصادر.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
