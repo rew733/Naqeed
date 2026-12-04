@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="exported_sessions"
+        path="exports/" />
+    <files-path
+        name="local_documents"
+        path="documents/" />
+</paths>
