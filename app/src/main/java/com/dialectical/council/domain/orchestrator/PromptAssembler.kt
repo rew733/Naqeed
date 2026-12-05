@@ -53,13 +53,14 @@ object PromptAssembler {
         contextBundle: SessionContextBundle,
         historyMessages: List<DialecticalMessageEntity>,
         latestPoetNote: String = "",
-        forceDeepMode: Boolean = false
+        forceDeepMode: Boolean = false,
+        isLocalSlimMode: Boolean = false
     ): AssembledPrompt {
         val applicableProtocols = contextBundle.activeProtocols.filter { protocol ->
             ProtocolScope.fromKey(protocol.targetAgentScope).appliesTo(agentRole)
         }
         val deepModeActive = forceDeepMode || applicableProtocols.any { it.isDeepModeOverride }
-        val boundedHits = ContextBudgetManager.trimHitsToBudget(contextBundle.hits)
+        val boundedHits = ContextBudgetManager.trimHitsToBudget(contextBundle.hits, localSlimMode = isLocalSlimMode)
 
         val systemPrompt = buildString {
             appendLine(basePersonaPrompt(agentRole, deepModeActive))
@@ -116,7 +117,7 @@ object PromptAssembler {
             appendLine(roundDirectiveText(directiveType, deepModeActive, latestPoetNote))
         }.trim()
 
-        val managedHistory = ContextBudgetManager.manageHistory(historyMessages)
+        val managedHistory = ContextBudgetManager.manageHistory(historyMessages, localSlimMode = isLocalSlimMode)
         val openRouterMessages = mutableListOf<OpenRouterChatMessage>()
         openRouterMessages.add(OpenRouterChatMessage(role = "system", content = systemPrompt))
 

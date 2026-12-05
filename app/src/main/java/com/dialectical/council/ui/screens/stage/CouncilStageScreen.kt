@@ -28,8 +28,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
@@ -77,6 +79,7 @@ import com.dialectical.council.data.local.db.entity.BookEntity
 import com.dialectical.council.data.local.db.entity.ProtocolEntity
 import com.dialectical.council.data.local.db.entity.WebSourceEntity
 import com.dialectical.council.domain.model.AgentRole
+import com.dialectical.council.domain.model.InferenceProviderMode
 import com.dialectical.council.domain.model.MessageRole
 import com.dialectical.council.domain.model.ProtocolScope
 import com.dialectical.council.ui.components.EmptyStageStateCard
@@ -106,10 +109,15 @@ fun CouncilStageScreen(
     val draftSelectedWebIds by viewModel.draftSelectedWebIds.collectAsStateWithLifecycle()
     val targetSingleAgent by viewModel.targetSingleAgent.collectAsStateWithLifecycle()
     val forceDeepMode by viewModel.forceDeepMode.collectAsStateWithLifecycle()
+    val providerMode by viewModel.providerMode.collectAsStateWithLifecycle()
+    val hasOpenRouterKey by viewModel.hasOpenRouterKey.collectAsStateWithLifecycle()
+    val hasGeminiKey by viewModel.hasGeminiKey.collectAsStateWithLifecycle()
+    val hasGroqKey by viewModel.hasGroqKey.collectAsStateWithLifecycle()
     val isQuickScraping by viewModel.isQuickScraping.collectAsStateWithLifecycle()
 
     var composerText by remember { mutableStateOf("") }
     var isDraftRevisionMode by remember { mutableStateOf(false) }
+    var showProviderSheet by remember { mutableStateOf(false) }
     var showProtocolsSheet by remember { mutableStateOf(false) }
     var showSourcesSheet by remember { mutableStateOf(false) }
     var showQuickUrlDialog by remember { mutableStateOf(false) }
@@ -220,7 +228,7 @@ fun CouncilStageScreen(
             )
         }
 
-        // 3. شريط السياق السريع (البروتوكولات | المراجع | إرفاق رابط | التعمّق)
+        // 3. شريط السياق السريع (المزوّد | البروتوكولات | المراجع | إرفاق رابط | التعمّق)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -229,6 +237,19 @@ fun CouncilStageScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val providerChipColor = when (providerMode) {
+                InferenceProviderMode.CLOUD_OPENROUTER -> CouncilColors.AntiqueGold
+                InferenceProviderMode.CLOUD_GEMINI_FREE -> CouncilColors.StructuralBlue
+                InferenceProviderMode.CLOUD_GROQ_FREE -> CouncilColors.ExistentialCrimson
+                InferenceProviderMode.LOCAL_TERMUX -> CouncilColors.PhenomenologicalEmerald
+            }
+            StageQuickActionChip(
+                icon = if (providerMode == InferenceProviderMode.LOCAL_TERMUX) Icons.Rounded.Memory else Icons.Rounded.Cloud,
+                label = providerMode.shortStageLabel,
+                isActive = true,
+                activeColor = providerChipColor,
+                onClick = { showProviderSheet = true }
+            )
             StageQuickActionChip(
                 icon = Icons.Rounded.Rule,
                 label = "البروتوكولات ($enabledProtocolsCount)",
@@ -524,6 +545,26 @@ fun CouncilStageScreen(
                     }
                 }
             }
+        }
+    }
+
+    // نافذة التبديل السريع بين المزوّدات المجانية الأربعة والمحلي
+    if (showProviderSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showProviderSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = CouncilColors.SurfaceElevated
+        ) {
+            QuickProviderSheetContent(
+                activeMode = providerMode,
+                hasOpenRouterKey = hasOpenRouterKey,
+                hasGeminiKey = hasGeminiKey,
+                hasGroqKey = hasGroqKey,
+                onSelect = { mode ->
+                    viewModel.setProviderMode(mode)
+                    showProviderSheet = false
+                }
+            )
         }
     }
 
@@ -918,4 +959,97 @@ private fun QuickUrlAttachDialog(
             }
         }
     )
+}
+
+@Composable
+private fun QuickProviderSheetContent(
+    activeMode: InferenceProviderMode,
+    hasOpenRouterKey: Boolean,
+    hasGeminiKey: Boolean,
+    hasGroqKey: Boolean,
+    onSelect: (InferenceProviderMode) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "التبديل السريع بين المحركات المجانية والمحلية",
+            color = CouncilColors.AntiqueGold,
+            fontSize = 16.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "جميع الخيارات تعمل مجاناً؛ يمكنك ضبط المفاتيح وعنوان Termux من تبويب «المحرك».",
+            color = CouncilColors.AshText,
+            fontSize = 12.sp
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+
+        InferenceProviderMode.entries.forEach { mode ->
+            val selected = mode == activeMode
+            val accent = when (mode) {
+                InferenceProviderMode.CLOUD_OPENROUTER -> CouncilColors.AntiqueGold
+                InferenceProviderMode.CLOUD_GEMINI_FREE -> CouncilColors.StructuralBlue
+                InferenceProviderMode.CLOUD_GROQ_FREE -> CouncilColors.ExistentialCrimson
+                InferenceProviderMode.LOCAL_TERMUX -> CouncilColors.PhenomenologicalEmerald
+            }
+            val isReady = when (mode) {
+                InferenceProviderMode.CLOUD_OPENROUTER -> hasOpenRouterKey
+                InferenceProviderMode.CLOUD_GEMINI_FREE -> hasGeminiKey
+                InferenceProviderMode.CLOUD_GROQ_FREE -> hasGroqKey
+                InferenceProviderMode.LOCAL_TERMUX -> true
+            }
+            val statusLabel = when {
+                mode == InferenceProviderMode.LOCAL_TERMUX -> "بلا مفتاح • بدون إنترنت"
+                isReady -> "المفتاح محفوظ وجاهز"
+                else -> "أضف مفتاحاً مجانياً من «المحرك»"
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) accent.copy(alpha = 0.16f) else CouncilColors.SurfaceCardAlt,
+                border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) accent else CouncilColors.HairlineBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(mode) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${mode.arabicLabel}  •  ${mode.badgeText}",
+                            color = if (selected) accent else CouncilColors.IvoryText,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = statusLabel,
+                            color = if (isReady) CouncilColors.PhenomenologicalEmerald else CouncilColors.AshText,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "نشط",
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+    }
 }

@@ -30,12 +30,19 @@ data class OpenRouterStreamChunk(
 @Serializable
 data class OpenRouterChoice(
     val delta: OpenRouterDelta? = null,
+    val message: OpenRouterMessageContent? = null,
     @SerialName("finish_reason")
     val finishReason: String? = null
 )
 
 @Serializable
 data class OpenRouterDelta(
+    val content: String? = null
+)
+
+@Serializable
+data class OpenRouterMessageContent(
+    val role: String? = null,
     val content: String? = null
 )
 
@@ -57,6 +64,36 @@ data class OpenRouterAuthKeyData(
     val limit: Double? = null,
     @SerialName("is_free_tier")
     val isFreeTier: Boolean? = null
+)
+
+@Serializable
+data class OpenRouterModelsListResponse(
+    val data: List<OpenRouterModelCatalogEntry> = emptyList()
+)
+
+@Serializable
+data class OpenRouterModelCatalogEntry(
+    val id: String = "",
+    val name: String? = null,
+    @SerialName("context_length")
+    val contextLength: Int? = null,
+    val pricing: OpenRouterModelPricing? = null
+)
+
+@Serializable
+data class OpenRouterModelPricing(
+    val prompt: String? = null,
+    val completion: String? = null
+)
+
+@Serializable
+data class OpenAiModelsListResponse(
+    val data: List<OpenAiModelEntry> = emptyList()
+)
+
+@Serializable
+data class OpenAiModelEntry(
+    val id: String = ""
 )
 
 sealed interface SseStreamEvent {

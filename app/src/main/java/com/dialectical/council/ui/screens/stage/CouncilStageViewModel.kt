@@ -9,8 +9,10 @@ import com.dialectical.council.data.local.db.entity.DialecticalMessageEntity
 import com.dialectical.council.data.local.db.entity.DraftVersionEntity
 import com.dialectical.council.data.local.db.entity.ProtocolEntity
 import com.dialectical.council.data.local.db.entity.WebSourceEntity
+import com.dialectical.council.data.local.prefs.SecureSettingsStore
 import com.dialectical.council.data.repository.KnowledgeRepository
 import com.dialectical.council.domain.model.AgentRole
+import com.dialectical.council.domain.model.InferenceProviderMode
 import com.dialectical.council.domain.model.QuoteSourceType
 import com.dialectical.council.domain.orchestrator.CouncilOrchestrator
 import com.dialectical.council.domain.orchestrator.CouncilRuntimeState
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,7 +42,8 @@ sealed interface StageOneShotEvent {
 class CouncilStageViewModel(
     private val repository: KnowledgeRepository,
     private val orchestrator: CouncilOrchestrator,
-    private val exporter: SessionMarkdownExporter
+    private val exporter: SessionMarkdownExporter,
+    private val settingsStore: SecureSettingsStore
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -85,6 +89,19 @@ class CouncilStageViewModel(
     private val _forceDeepMode = MutableStateFlow(false)
     val forceDeepMode: StateFlow<Boolean> = _forceDeepMode.asStateFlow()
 
+    val providerMode: StateFlow<InferenceProviderMode> = settingsStore.modelSettingsFlow
+        .map { it.providerMode }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InferenceProviderMode.CLOUD_OPENROUTER)
+
+    val hasOpenRouterKey: StateFlow<Boolean> = settingsStore.hasApiKeyFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val hasGeminiKey: StateFlow<Boolean> = settingsStore.hasGeminiApiKeyFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val hasGroqKey: StateFlow<Boolean> = settingsStore.hasGroqApiKeyFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     private val _isQuickScraping = MutableStateFlow(false)
     val isQuickScraping: StateFlow<Boolean> = _isQuickScraping.asStateFlow()
 
@@ -115,6 +132,13 @@ class CouncilStageViewModel(
 
     fun toggleDeepMode() {
         _forceDeepMode.update { !it }
+    }
+
+    fun setProviderMode(mode: InferenceProviderMode) {
+        viewModelScope.launch {
+            settingsStore.setProviderMode(mode)
+            _events.emit(StageOneShotEvent.Snackbar("تم التبديل إلى: ${mode.arabicLabel}"))
+        }
     }
 
     fun toggleProtocol(protocolId: Long, enabled: Boolean) {
@@ -270,11 +294,12 @@ class CouncilStageViewModel(
     class Factory(
         private val repository: KnowledgeRepository,
         private val orchestrator: CouncilOrchestrator,
-        private val exporter: SessionMarkdownExporter
+        private val exporter: SessionMarkdownExporter,
+        private val settingsStore: SecureSettingsStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return CouncilStageViewModel(repository, orchestrator, exporter) as T
+            return CouncilStageViewModel(repository, orchestrator, exporter, settingsStore) as T
         }
     }
 }

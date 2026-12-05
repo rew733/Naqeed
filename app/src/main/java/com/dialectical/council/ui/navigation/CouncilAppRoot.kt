@@ -68,7 +68,8 @@ fun CouncilAppRoot(container: AppContainer) {
         factory = CouncilStageViewModel.Factory(
             repository = container.knowledgeRepository,
             orchestrator = container.councilOrchestrator,
-            exporter = container.sessionMarkdownExporter
+            exporter = container.sessionMarkdownExporter,
+            settingsStore = container.secureSettingsStore
         )
     )
     val vaultViewModel: KnowledgeVaultViewModel = viewModel(

@@ -7,6 +7,7 @@ import com.dialectical.council.data.remote.OpenRouterSseClient
 import com.dialectical.council.data.remote.SseStreamEvent
 import com.dialectical.council.domain.model.AgentRole
 import com.dialectical.council.domain.model.CouncilPhase
+import com.dialectical.council.domain.model.InferenceProviderMode
 import com.dialectical.council.domain.model.MessageRole
 import com.dialectical.council.domain.rag.LocalContextRetriever
 import com.dialectical.council.domain.rag.SessionContextBundle
@@ -157,17 +158,20 @@ class CouncilOrchestrator(
                 )
                 if (!dissectionOk) return@launch
 
-                // المرحلة 2: الالتحام والرد المتبادل (الجولة 2)
-                executeAgentsTurn(
-                    sessionId = sessionId,
-                    agents = AgentRole.debatingTriad,
-                    roundIndex = 2,
-                    phase = CouncilPhase.CLASH,
-                    directiveType = RoundDirectiveType.CLASH,
-                    queryForRag = cleanDraft,
-                    latestPoetNote = "",
-                    forceDeepMode = forceDeepMode
-                )
+                // في الأوضاع السحابية نواصل مباشرة لجولة الالتحام؛ وفي الوضع المحلي نوقف هنا لتخفيف الحمل على معالج الهاتف مع إتاحة «جولة التحام» بضغطة زر
+                val currentMode = settingsStore.modelSettingsFlow.first().providerMode
+                if (currentMode != InferenceProviderMode.LOCAL_TERMUX) {
+                    executeAgentsTurn(
+                        sessionId = sessionId,
+                        agents = AgentRole.debatingTriad,
+                        roundIndex = 2,
+                        phase = CouncilPhase.CLASH,
+                        directiveType = RoundDirectiveType.CLASH,
+                        queryForRag = cleanDraft,
+                        latestPoetNote = "",
+                        forceDeepMode = forceDeepMode
+                    )
+                }
             }
 
             finalizeToAwaitingPoet(sessionId)
@@ -331,21 +335,39 @@ class CouncilOrchestrator(
         latestPoetNote: String,
         forceDeepMode: Boolean
     ): Boolean {
-        val apiKey = settingsStore.getApiKey()
-        if (apiKey.isBlank()) {
+        val session = sessionDao.getSessionById(sessionId) ?: return false
+        val modelSettings = settingsStore.modelSettingsFlow.first()
+        val providerMode = modelSettings.providerMode
+        val isLocalMode = providerMode == InferenceProviderMode.LOCAL_TERMUX
+
+        val activeApiKey = when (providerMode) {
+            InferenceProviderMode.CLOUD_OPENROUTER -> settingsStore.getApiKey()
+            InferenceProviderMode.CLOUD_GEMINI_FREE -> settingsStore.getGeminiApiKey()
+            InferenceProviderMode.CLOUD_GROQ_FREE -> settingsStore.getGroqApiKey()
+            InferenceProviderMode.LOCAL_TERMUX -> ""
+        }
+
+        if (!isLocalMode && activeApiKey.isBlank()) {
+            val missingKeyMessage = when (providerMode) {
+                InferenceProviderMode.CLOUD_OPENROUTER ->
+                    "مفتاح OpenRouter غير مُعدّ. أضفه من تبويب «المحرك» أو بدّل إلى Gemini / Groq / Termux المحلي."
+                InferenceProviderMode.CLOUD_GEMINI_FREE ->
+                    "مفتاح Google Gemini المجاني غير مُعدّ. احصل عليه مجاناً من Google AI Studio وأضفه من «المحرك»."
+                InferenceProviderMode.CLOUD_GROQ_FREE ->
+                    "مفتاح Groq المجاني غير مُعدّ. احصل عليه مجاناً من console.groq.com وأضفه من «المحرك»."
+                InferenceProviderMode.LOCAL_TERMUX -> ""
+            }
             _runtimeState.update {
                 it.copy(
                     isRetrievingContext = false,
                     isStreaming = false,
                     activeStreamingAgent = null,
-                    errorMessage = "مفتاح OpenRouter API غير مُعدّ بعد. أدخله من تبويب «المحرك» للبدء."
+                    errorMessage = missingKeyMessage
                 )
             }
             return false
         }
 
-        val session = sessionDao.getSessionById(sessionId) ?: return false
-        val modelSettings = settingsStore.modelSettingsFlow.first()
         val effectiveDeepMode = forceDeepMode || modelSettings.deepAnalysisModeDefault
 
         val selectedBookIds = decodeIdList(session.selectedBookIdsJson)
@@ -364,7 +386,8 @@ class CouncilOrchestrator(
         val contextBundle = contextRetriever.retrieveContext(
             queryText = queryForRag,
             selectedBookIds = selectedBookIds,
-            selectedWebSourceIds = selectedWebIds
+            selectedWebSourceIds = selectedWebIds,
+            topK = if (isLocalMode) 2 else LocalContextRetriever.TOP_K_HITS
         )
         _runtimeState.update {
             it.copy(
@@ -384,6 +407,12 @@ class CouncilOrchestrator(
             val latestSession = sessionDao.getSessionById(sessionId) ?: return false
             val historyMessages = sessionDao.getMessages(sessionId)
             val modelId = modelSettings.resolveModelFor(agent)
+            val displayModelBadge = when (providerMode) {
+                InferenceProviderMode.LOCAL_TERMUX -> "محلي/$modelId"
+                InferenceProviderMode.CLOUD_GEMINI_FREE -> "Gemini/$modelId"
+                InferenceProviderMode.CLOUD_GROQ_FREE -> "Groq/$modelId"
+                InferenceProviderMode.CLOUD_OPENROUTER -> modelId
+            }
 
             val assembled = PromptAssembler.assemblePrompt(
                 agentRole = agent,
@@ -394,14 +423,15 @@ class CouncilOrchestrator(
                 contextBundle = contextBundle,
                 historyMessages = historyMessages,
                 latestPoetNote = latestPoetNote,
-                forceDeepMode = effectiveDeepMode
+                forceDeepMode = effectiveDeepMode,
+                isLocalSlimMode = isLocalMode
             )
 
             _runtimeState.update {
                 it.copy(
                     isStreaming = true,
                     activeStreamingAgent = agent,
-                    streamingModelId = modelId,
+                    streamingModelId = displayModelBadge,
                     streamingText = ""
                 )
             }
@@ -410,14 +440,42 @@ class CouncilOrchestrator(
             var latestPartial = ""
             var alreadyPersisted = false
 
-            try {
-                sseClient.streamCompletion(
-                    apiKey = apiKey,
+            val streamFlow = when (providerMode) {
+                InferenceProviderMode.LOCAL_TERMUX -> sseClient.streamLocalCompletion(
+                    endpointUrl = modelSettings.resolvedLocalEndpointUrl(),
+                    modelName = modelId,
+                    messages = assembled.messages,
+                    temperature = assembled.temperature,
+                    maxTokens = if (assembled.deepModeActive) 1200 else 500
+                )
+
+                InferenceProviderMode.CLOUD_GEMINI_FREE -> sseClient.streamGeminiFreeCompletion(
+                    apiKey = activeApiKey,
                     modelId = modelId,
                     messages = assembled.messages,
                     temperature = assembled.temperature,
                     maxTokens = assembled.maxTokens
-                ).collect { event ->
+                )
+
+                InferenceProviderMode.CLOUD_GROQ_FREE -> sseClient.streamGroqFreeCompletion(
+                    apiKey = activeApiKey,
+                    modelId = modelId,
+                    messages = assembled.messages,
+                    temperature = assembled.temperature,
+                    maxTokens = assembled.maxTokens
+                )
+
+                InferenceProviderMode.CLOUD_OPENROUTER -> sseClient.streamCompletion(
+                    apiKey = activeApiKey,
+                    modelId = modelId,
+                    messages = assembled.messages,
+                    temperature = assembled.temperature,
+                    maxTokens = assembled.maxTokens
+                )
+            }
+
+            try {
+                streamFlow.collect { event ->
                     when (event) {
                         is SseStreamEvent.Delta -> {
                             latestPartial = event.accumulated
@@ -429,7 +487,7 @@ class CouncilOrchestrator(
                                 sessionId = sessionId,
                                 roundIndex = roundIndex,
                                 agent = agent,
-                                modelId = modelId,
+                                modelId = displayModelBadge,
                                 content = event.fullText,
                                 isPartial = false,
                                 fallbackSources = assembled.retrievedSourceTitles,
@@ -446,7 +504,7 @@ class CouncilOrchestrator(
                                         sessionId = sessionId,
                                         roundIndex = roundIndex,
                                         agent = agent,
-                                        modelId = modelId,
+                                        modelId = displayModelBadge,
                                         content = event.partialText,
                                         isPartial = true,
                                         fallbackSources = assembled.retrievedSourceTitles,
@@ -464,7 +522,7 @@ class CouncilOrchestrator(
                                     sessionId = sessionId,
                                     roundIndex = roundIndex,
                                     agent = agent,
-                                    modelId = modelId,
+                                    modelId = displayModelBadge,
                                     content = event.partialText,
                                     isPartial = true,
                                     fallbackSources = assembled.retrievedSourceTitles,
@@ -491,7 +549,7 @@ class CouncilOrchestrator(
                             sessionId = sessionId,
                             roundIndex = roundIndex,
                             agent = agent,
-                            modelId = modelId,
+                            modelId = displayModelBadge,
                             content = latestPartial.trim(),
                             isPartial = true,
                             fallbackSources = assembled.retrievedSourceTitles,

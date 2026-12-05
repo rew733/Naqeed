@@ -16,24 +16,31 @@ data class ManagedDialogueHistory(
 object ContextBudgetManager {
 
     private const val MAX_WORDS_PER_KNOWLEDGE_HIT = 380
+    private const val LOCAL_SLIM_WORDS_PER_HIT = 150
     private const val FULL_RECENT_ROUNDS_TO_KEEP = 2
+    private const val LOCAL_SLIM_RECENT_ROUNDS = 1
     private const val SUMMARY_SNIPPET_WORDS = 36
 
     private val whitespaceRegex = Regex("\\s+")
 
-    fun trimHitsToBudget(hits: List<KnowledgeHit>): List<KnowledgeHit> {
+    fun trimHitsToBudget(hits: List<KnowledgeHit>, localSlimMode: Boolean = false): List<KnowledgeHit> {
+        val cap = if (localSlimMode) LOCAL_SLIM_WORDS_PER_HIT else MAX_WORDS_PER_KNOWLEDGE_HIT
         return hits.map { hit ->
-            hit.copy(originalContent = trimWordsPreservingLines(hit.originalContent, MAX_WORDS_PER_KNOWLEDGE_HIT))
+            hit.copy(originalContent = trimWordsPreservingLines(hit.originalContent, cap))
         }
     }
 
-    fun manageHistory(messages: List<DialecticalMessageEntity>): ManagedDialogueHistory {
+    fun manageHistory(
+        messages: List<DialecticalMessageEntity>,
+        localSlimMode: Boolean = false
+    ): ManagedDialogueHistory {
         if (messages.isEmpty()) {
             return ManagedDialogueHistory(compressedEarlierSummary = "", recentMessages = emptyList())
         }
 
+        val roundsToKeep = if (localSlimMode) LOCAL_SLIM_RECENT_ROUNDS else FULL_RECENT_ROUNDS_TO_KEEP
         val maxRound = messages.maxOf { it.roundIndex }
-        val cutoffRound = (maxRound - FULL_RECENT_ROUNDS_TO_KEEP + 1).coerceAtLeast(1)
+        val cutoffRound = (maxRound - roundsToKeep + 1).coerceAtLeast(1)
 
         val olderMessages = messages.filter { it.roundIndex < cutoffRound }
         val recentMessages = messages.filter { it.roundIndex >= cutoffRound }
